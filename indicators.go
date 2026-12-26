@@ -1,35 +1,46 @@
 // Copyright (C) 2026 Rangertaha <rangertaha@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package gotal
 
 import (
-	"fmt"
+	"maps"
+	"time"
 
 	"github.com/rangertaha/gotal/internal/config"
 	"github.com/rangertaha/gotal/internal/indicators"
-	_ "github.com/rangertaha/gotal/internal/indicators/all"
+	"github.com/rangertaha/gotal/internal/tick"
 )
 
-// Get returns a batch IndicatorFunc for the given registered id. If the id is
-// unknown, it returns a function that errors at call time rather than panicking.
-func Get(id string) IndicatorFunc {
-	if indicators.Has(id) {
-		return indicators.Func(id)
-	}
-	return func(ts TimeSeries, opts ...ConfigOption) (TimeSeries, error) {
-		return nil, fmt.Errorf("gotal: indicator %q is not registered", id)
-	}
-}
+// Get returns the function of an indicator. Case doesn't matter. For an id that
+// doesn't exist the function returns an error.
+func Get(id string) IndicatorFunc { return indicators.Func(id) }
 
-// Has reports whether an indicator with the given id is registered.
-func Has(id string) bool { return indicators.Has(id) }
+// New returns an indicator for one tick at a time, see Indicator.
+func New(id string, opts ...ConfigOption) (Indicator, error) { return indicators.New(id, opts...) }
 
-// List returns every registered indicator id.
+// Has says if there is an indicator with the given id.
+func Has(id string) bool { _, ok := indicators.Lookup(id); return ok }
+
+// List returns the ids of all indicators, sorted.
 func List() []string { return indicators.All() }
 
-// With creates a config option that sets a key/value pair on indicator config.
-func With(key string, value any) ConfigOption {
-	return config.With(key, value)
+// Options returns the names of the options an indicator has.
+func Options(id string) []string {
+	d, ok := indicators.Lookup(id)
+	if !ok {
+		return nil
+	}
+	return d.Options()
+}
+
+// With sets an option of an indicator, like With("period", 14).
+func With(key string, value any) ConfigOption { return config.With(key, value) }
+
+// NewTick returns a tick with the given fields, like open, high, low, close and
+// volume.
+func NewTick(t time.Time, fields map[string]float64) Tick {
+	return tick.NewTick(t, 0, maps.Clone(fields), nil, nil)
 }
 
 // Overlap Studies
@@ -175,7 +186,8 @@ var (
 	SQRT  = Get("SQRT")
 )
 
-// Typed convenience wrappers for the most common indicators.
+// The functions below are the most common indicators with their arguments. The
+// others are used with Get.
 
 func Ema(input TimeSeries, period int, alpha float64) (TimeSeries, error) {
 	return EMA(input, With("period", period), With("alpha", alpha))
@@ -228,7 +240,7 @@ func Ad(input TimeSeries) (TimeSeries, error)     { return AD(input) }
 func Stddev(input TimeSeries, period int) (TimeSeries, error) {
 	return STDDEV(input, With("period", period))
 }
-func Var_(input TimeSeries, period int) (TimeSeries, error) {
+func Variance(input TimeSeries, period int) (TimeSeries, error) {
 	return VARIANCE(input, With("period", period))
 }
 func Avgprice(input TimeSeries) (TimeSeries, error) { return AVGPRICE(input) }

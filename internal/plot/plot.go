@@ -1,90 +1,93 @@
+// Copyright (C) 2026 Rangertaha <rangertaha@gmail.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package plot draws series as line charts.
 package plot
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
+	"runtime"
+	"time"
 
-	"github.com/rangertaha/gotal/internal"
 	"gonum.org/v1/plot"
 	"gonum.org/v1/plot/plotter"
 	"gonum.org/v1/plot/plotutil"
 	"gonum.org/v1/plot/vg"
 )
 
-type Plot struct {
-	title  string
-	xLabel string
-	yLabel string
-	fields []string
-	series internal.TimeSeries
-	plot   *plot.Plot
+// Line is one line of a chart. Bars with NaN are left out.
+type Line struct {
+	Name   string
+	Values []float64
 }
 
-func New(series internal.TimeSeries, fields ...string) *Plot {
-	if len(fields) == 0 {
-		fields = series.Fields().Names()
-	}
-	p := &Plot{
-		series: series,
-		title:  series.Name(),
-		xLabel: "Time",
-		yLabel: "Values",
-		fields: fields,
-		plot:   plot.New(),
-	}
-	p.plot.Title.Text = p.title
-	p.plot.X.Label.Text = p.xLabel
-	p.plot.Y.Label.Text = p.yLabel
+// Plot implements gotal.Plot.
+type Plot struct {
+	plot *plot.Plot
+	err  error
+}
 
-	lines := []any{}
-	for _, field := range fields {
-		lines = append(lines, field, p.points(field))
-	}
-	if len(lines) > 0 {
-		if err := plotutil.AddLinePoints(p.plot, lines...); err != nil {
-			panic(err)
+// New returns a chart of lines over time. Save and Show return the error when
+// a line has no values.
+func New(title string, x []time.Time, lines []Line) *Plot {
+	p := &Plot{plot: plot.New()}
+	p.plot.Title.Text = title
+	p.plot.X.Tick.Marker = plot.TimeTicks{Format: "2006-01-02\n15:04"}
+	var args []any
+	for _, l := range lines {
+		var pts plotter.XYs
+		for i, v := range l.Values {
+			if i < len(x) && !math.IsNaN(v) && !math.IsInf(v, 0) {
+				pts = append(pts, plotter.XY{X: float64(x[i].UnixNano()) / 1e9, Y: v})
+			}
 		}
+		if len(pts) == 0 {
+			p.err = cmp.Or(p.err, fmt.Errorf("plot: %q has no values", l.Name))
+			continue
+		}
+		args = append(args, l.Name, pts)
 	}
+	if len(lines) == 0 {
+		p.err = errors.New("plot: there are no fields to draw")
+	}
+	p.err = cmp.Or(p.err, plotutil.AddLines(p.plot, args...))
 	return p
 }
 
-func (p *Plot) points(field string) plotter.XYs {
-	ticks := p.series.Ticks()
-	vec := p.series.Fields().Get(field)
-	var values []float64
-	if vec != nil {
-		values = vec.Values()
+// Save writes the chart to a file, with a size in inches. The extension is the
+// format: png, svg, pdf, jpg, tif or eps.
+func (p *Plot) Save(path string, width, height int) error {
+	if p.err != nil {
+		return p.err
 	}
-	pts := make(plotter.XYs, 0, len(ticks))
-	for i, tick := range ticks {
-		x := float64(tick.Time().Unix())
-		var y float64
-		if i < len(values) {
-			y = values[i]
-		} else if vals, ok := tick.Fields(field); ok {
-			y = vals[field]
-		}
-		pts = append(pts, plotter.XY{X: x, Y: y})
-	}
-	return pts
+	return p.plot.Save(vg.Length(width)*vg.Inch, vg.Length(height)*vg.Inch, path)
 }
 
+// Show opens the chart in the default image viewer.
 func (p *Plot) Show(width, height int) error {
-	tmpfile, err := os.CreateTemp("/tmp", fmt.Sprintf("*-plot-%s.png", p.series.Name()))
+	f, err := os.CreateTemp("", "gotal-*.png")
 	if err != nil {
 		return err
 	}
-	defer tmpfile.Close()
-
-	if err := p.Save(tmpfile.Name(), width, height); err != nil {
+	path := f.Name()
+	if err := cmp.Or(f.Close(), p.Save(path, width, height)); err != nil {
+		_ = os.Remove(path)
 		return err
 	}
-
-	cmd := exec.Command("xdg-open", tmpfile.Name())
-	return cmd.Start()
+	return viewer(path).Start()
 }
 
-func (p *Plot) Save(path string, width, height int) error {
-	return p.plot.Save(vg.Length(width)*vg.Inch, vg.Length(height)*vg.Inch, path)
+func viewer(path string) *exec.Cmd {
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.Command("open", path)
+	case "windows":
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", path)
+	}
+	return exec.Command("xdg-open", path)
 }

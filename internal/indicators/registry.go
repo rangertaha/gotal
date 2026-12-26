@@ -1,12 +1,22 @@
+// Copyright (C) 2026 Rangertaha <rangertaha@gmail.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package indicators has the list of all indicators, with their arguments, and
+// runs them on series and streams.
 package indicators
 
 import (
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/rangertaha/gotal/internal"
+	"github.com/rangertaha/gotal/internal/config"
 )
 
+// GroupType names a group of indicators.
 type GroupType string
 
 const (
@@ -22,109 +32,158 @@ const (
 	MATHOP        GroupType = "mathop"
 	MATHTRANSFORM GroupType = "mathtransform"
 	SIGNAL        GroupType = "signal"
-	OTHER         GroupType = "other"
 )
 
-type indicatorPlugin func(opts ...internal.ConfigOption) (internal.Indicator, error)
-
-type entry struct {
-	plugin indicatorPlugin
-	stub   bool
+// Groups are all groups, in the order they are documented.
+var Groups = []GroupType{
+	OVERLAP, MOMENTUM, TREND, VOLATILITY, VOLUME, CYCLE, PATTERN, PRICE,
+	STATISTIC, MATHOP, MATHTRANSFORM, SIGNAL,
 }
 
-var (
-	INDICATORS = map[string]entry{}
-	GROUPS     = map[GroupType][]string{}
-)
-
-// Add registers a real indicator implementation. A real implementation always
-// wins over a stub registration regardless of init() order. Registering two
-// real implementations under the same id returns an error.
-func Add(id string, plugin indicatorPlugin, groups ...GroupType) error {
-	key := strings.ToLower(id)
-	if e, ok := INDICATORS[key]; ok && !e.stub {
-		return fmt.Errorf("indicator %s already exists", id)
-	}
-	INDICATORS[key] = entry{plugin: plugin, stub: false}
-	addToGroups(key, groups)
-	return nil
+// Param is a numeric or text argument and its default. The type of the default
+// is the type of the argument: int, float64 or string.
+type Param struct {
+	Name    string
+	Default any
 }
 
-// RegisterStub registers a placeholder for an id only if nothing is registered
-// yet. The stub's constructor returns a "not implemented" error. When a real
-// impl is later registered via Add, it transparently replaces the stub.
-func RegisterStub(id string, groups ...GroupType) {
-	key := strings.ToLower(id)
-	if _, ok := INDICATORS[key]; ok {
-		return
-	}
-	INDICATORS[key] = entry{
-		plugin: func(opts ...internal.ConfigOption) (internal.Indicator, error) {
-			return nil, fmt.Errorf("indicators: %q is not implemented", id)
-		},
-		stub: true,
-	}
-	addToGroups(key, groups)
+// Def describes an indicator.
+type Def struct {
+	ID  string
+	Doc string
+	// Name is the name of the output, the id in lower case when empty.
+	Name  string
+	Group GroupType
+	// Series are the fields it reads. "source", "source1" and "source2" are
+	// options with the name of a field, the others are read from the field
+	// with their own name.
+	Series []string
+	// Source is the default of the "source" option, "close" when empty.
+	Source string
+	Params []Param
+	// Positions is set when the outputs are positions in the series.
+	Positions bool
+	// Run returns the outputs by suffix, "" is the main one.
+	Run func(args) outputs
 }
 
-func addToGroups(key string, groups []GroupType) {
-	for _, g := range groups {
-		members := GROUPS[g]
-		exists := false
-		for _, m := range members {
-			if m == key {
-				exists = true
-				break
-			}
+type outputs map[string][]float64
+
+var registry = map[string]*Def{}
+
+func add(g GroupType, defs ...Def) {
+	for _, d := range defs {
+		key := strings.ToLower(d.ID)
+		if _, dup := registry[key]; dup {
+			panic(fmt.Sprintf("indicators: %s is registered twice", d.ID))
 		}
-		if !exists {
-			GROUPS[g] = append(members, key)
-		}
+		d.Group = g
+		registry[key] = &d
 	}
 }
 
-// Get returns the registered constructor for id. Panics if unknown.
-func Get(id string) indicatorPlugin {
-	key := strings.ToLower(id)
-	if e, ok := INDICATORS[key]; ok {
-		return e.plugin
-	}
-	panic(fmt.Errorf("indicator %s not found", id))
+// Lookup returns the definition of an indicator. Case doesn't matter.
+func Lookup(id string) (*Def, bool) {
+	d, ok := registry[strings.ToLower(id)]
+	return d, ok
 }
 
-// Has reports whether an indicator with the given id is registered.
-func Has(id string) bool {
-	_, ok := INDICATORS[strings.ToLower(id)]
-	return ok
-}
-
-// IsStub reports whether an indicator is registered as a stub (not implemented).
-func IsStub(id string) bool {
-	e, ok := INDICATORS[strings.ToLower(id)]
-	return ok && e.stub
-}
-
-// Group returns the ids in a group.
-func Group(g GroupType) []string {
-	return append([]string(nil), GROUPS[g]...)
-}
-
-// All returns every registered id. Order is not guaranteed.
+// All returns the ids of all indicators, sorted.
 func All() []string {
-	ids := make([]string, 0, len(INDICATORS))
-	for id := range INDICATORS {
-		ids = append(ids, id)
+	return slices.Sorted(maps.Keys(registry))
+}
+
+// Group returns the ids of the indicators in a group, sorted.
+func Group(g GroupType) []string {
+	var ids []string
+	for id, d := range registry {
+		if d.Group == g {
+			ids = append(ids, id)
+		}
 	}
+	slices.Sort(ids)
 	return ids
 }
 
+// New returns the indicator with the given id and options.
+func New(id string, opts ...internal.ConfigOption) (internal.Indicator, error) {
+	d, ok := Lookup(id)
+	if !ok {
+		return nil, fmt.Errorf("gotal: there is no indicator %q", id)
+	}
+	return newIndicator(d, opts)
+}
+
+// Func returns the batch function of an indicator. An unknown id is an error
+// when it is called.
 func Func(id string) internal.IndicatorFunc {
-	pluginFunc := Get(id)
-	return func(input internal.TimeSeries, opts ...internal.ConfigOption) (internal.TimeSeries, error) {
-		plugin, err := pluginFunc(opts...)
+	return func(ts internal.TimeSeries, opts ...internal.ConfigOption) (internal.TimeSeries, error) {
+		ind, err := New(id, opts...)
 		if err != nil {
 			return nil, err
 		}
-		return plugin.Compute(input), nil
+		return ind.Compute(ts)
 	}
+}
+
+// Run runs the indicators in ids. The ones that need a field ts doesn't have are
+// left out, and so are options an indicator doesn't have. It is an error when
+// that leaves nothing, and for a wrong value or an option none of them has.
+func Run(ts internal.TimeSeries, ids []string, opts ...internal.ConfigOption) (internal.TimeSeries, error) {
+	if ts == nil {
+		return nil, errors.New("gotal: the series is nil")
+	}
+	conf, err := config.New(opts...)
+	if err != nil {
+		return nil, fmt.Errorf("gotal: %w", err)
+	}
+	used := map[string]bool{}
+	list := make([]*indicator, 0, len(ids))
+	for _, id := range ids {
+		d, ok := Lookup(id)
+		if !ok {
+			return nil, fmt.Errorf("gotal: there is no indicator %q", id)
+		}
+		ind, err := newIndicator(d, opts, ignoreUnknown)
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range d.Options() {
+			used[o] = true
+		}
+		list = append(list, ind)
+	}
+	for _, key := range conf.Keys() {
+		k := strings.ToLower(key)
+		if k == "name" {
+			return nil, errors.New("gotal: name can't be used for a group, all outputs would have the same one")
+		}
+		if !used[k] && !used[aliases[k]] {
+			return nil, fmt.Errorf("gotal: no indicator in the group has the option %q", key)
+		}
+	}
+	// The inputs are read before anything is added, so an output doesn't
+	// become the input of a later indicator.
+	var missing error
+	results := make([]map[string][]float64, 0, len(list))
+	for _, ind := range list {
+		out, err := ind.compute(ts)
+		if errors.Is(err, errMissing) {
+			missing = err
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, out)
+	}
+	if len(results) == 0 && missing != nil {
+		return nil, missing
+	}
+	for _, out := range results {
+		for name, values := range out {
+			ts.Fields().Set(name, values)
+		}
+	}
+	return ts, nil
 }

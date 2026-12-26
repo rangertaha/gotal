@@ -1,43 +1,56 @@
 // Copyright (C) 2026 Rangertaha <rangertaha@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package stream
 
 import (
 	"github.com/rangertaha/gotal"
-	"github.com/rangertaha/gotal/internal/config"
 	"github.com/rangertaha/gotal/internal/indicators"
-	_ "github.com/rangertaha/gotal/internal/indicators/all"
 )
 
-// indicator resolves a registered indicator constructor by id and applies opts.
-func indicator(id string, opts ...gotal.ConfigOption) gotal.Indicator {
-	plugin := indicators.Get(id)
-	ind, err := plugin(opts...)
-	if err != nil {
-		panic(err)
+// Apply runs ind on every tick of in, and adds its values as signals. The
+// stream ends when ind returns an error.
+func Apply(in gotal.Stream, ind gotal.Indicator) *Stream {
+	name := ""
+	if n, ok := in.(interface{ Name() string }); ok {
+		name = n.Name()
 	}
-	return ind
+	return start(name, in, func(s *Stream) {
+		s.forward(in.Ticks(), in.Errors(), func(t gotal.Tick) bool {
+			t, err := ind.Process(t)
+			if err != nil {
+				s.fail(err)
+				in.Close()
+				return false
+			}
+			return s.emit(t)
+		})
+	})
 }
 
-// EMA pipes in through the registered EMA indicator and emits per-tick signals.
-func EMA(in *Stream, opts ...gotal.ConfigOption) *Stream {
-	return Apply(in, indicator("ema", opts...))
+// Run runs the indicator with the given id on every tick of in. An id or option
+// that doesn't exist ends the stream with an error.
+func Run(in gotal.Stream, id string, opts ...gotal.ConfigOption) *Stream {
+	ind, err := indicators.New(id, opts...)
+	if err != nil {
+		return start(id, in, func(s *Stream) {
+			s.fail(err)
+			in.Close()
+		})
+	}
+	return Apply(in, ind)
 }
 
-// SMA pipes in through the registered SMA indicator.
-func SMA(in *Stream, opts ...gotal.ConfigOption) *Stream {
-	return Apply(in, indicator("sma", opts...))
+// EMA runs the exponential moving average.
+func EMA(in gotal.Stream, opts ...gotal.ConfigOption) *Stream { return Run(in, "EMA", opts...) }
+
+// SMA runs the simple moving average.
+func SMA(in gotal.Stream, opts ...gotal.ConfigOption) *Stream { return Run(in, "SMA", opts...) }
+
+// Ema is EMA with its arguments. An alpha of 0 is the default of the period.
+func Ema(in gotal.Stream, period int, alpha float64) *Stream {
+	return EMA(in, gotal.With("period", period), gotal.With("alpha", alpha))
 }
 
-// Ema is a typed convenience wrapper for EMA.
-func Ema(in *Stream, period int, alpha float64) *Stream {
-	return EMA(in,
-		config.With("period", period),
-		config.With("alpha", alpha),
-	)
-}
-
-// Sma is a typed convenience wrapper for SMA.
-func Sma(in *Stream, period int) *Stream {
-	return SMA(in, config.With("period", period))
-}
+// Sma is SMA with its arguments.
+func Sma(in gotal.Stream, period int) *Stream { return SMA(in, gotal.With("period", period)) }

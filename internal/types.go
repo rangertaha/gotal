@@ -1,5 +1,7 @@
 // Copyright (C) 2026 Rangertaha <rangertaha@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package internal has the interfaces that the gotal package exports.
 package internal
 
 import (
@@ -14,7 +16,7 @@ type Configurator interface {
 
 	GetStr(key string, defaults ...string) string
 	GetInt(key string, defaults ...int) int
-	GetFloat(key string, defaults ...float32) float32
+	GetFloat(key string, defaults ...float64) float64
 	GetBool(key string, defaults ...bool) bool
 	GetTime(key string, defaults ...time.Time) time.Time
 	GetDuration(key string, defaults ...time.Duration) time.Duration
@@ -24,20 +26,12 @@ type Configurator interface {
 type ConfigOption func(Configurator) error
 
 type IndicatorFunc func(TimeSeries, ...ConfigOption) (TimeSeries, error)
-type StreamIndicatorFunc func(Stream, ...ConfigOption) Stream
-type BatchFunc func(...ConfigOption) (TimeSeries, error)
-type StreamFunc func(...ConfigOption) (Stream, error)
-type PluginFunc func(...ConfigOption) (TimeSeries, Stream, error)
-
-type Initializer interface {
-	Init(Configurator) error
-}
 
 type Indicator interface {
 	Reset() error
 	Ready() bool
-	Process(Tick) Tick
-	Compute(TimeSeries) TimeSeries
+	Process(Tick) (Tick, error)
+	Compute(TimeSeries) (TimeSeries, error)
 }
 
 type Tick interface {

@@ -1,167 +1,60 @@
 // Copyright (C) 2026 Rangertaha <rangertaha@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package io
 
 import (
 	"encoding/csv"
+	"errors"
 	"fmt"
-	"os"
-	"strconv"
+	"io"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/rangertaha/gotal"
 	"github.com/rangertaha/gotal/internal/tick"
-	"github.com/rangertaha/gotal/stream"
 )
 
-// CSVOption configures CSV parsing.
-type CSVOption func(*csvSource)
+// CSV reads a file with a header. Columns with numbers are fields of the ticks,
+// empty cells and text are left out.
+func CSV(path string, opts ...Option) Source { return newSource(path, opts, readCSV) }
 
-type csvSource struct {
-	path        string
-	timeCol     string
-	timeLayouts []string
-	duration    time.Duration
-}
-
-// CSV returns a Source that reads ticks from a CSV file. The header row
-// determines field names; the column named "time" (configurable) becomes
-// the tick timestamp; all other numeric columns become fields.
-func CSV(path string, opts ...CSVOption) Source {
-	s := &csvSource{
-		path:    path,
-		timeCol: "time",
-		timeLayouts: []string{
-			time.RFC3339Nano,
-			time.RFC3339,
-			"2006-01-02 15:04:05",
-			"2006-01-02T15:04:05",
-			"2006-01-02",
-		},
-	}
-	for _, opt := range opts {
-		opt(s)
-	}
-	return s
-}
-
-func CSVTimeColumn(name string) CSVOption {
-	return func(s *csvSource) { s.timeCol = name }
-}
-
-func CSVTimeLayouts(layouts ...string) CSVOption {
-	return func(s *csvSource) { s.timeLayouts = layouts }
-}
-
-func CSVDuration(d time.Duration) CSVOption {
-	return func(s *csvSource) { s.duration = d }
-}
-
-func (s *csvSource) Ticks() ([]gotal.Tick, error) {
-	f, err := os.Open(s.path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-
-	r := csv.NewReader(f)
+func readCSV(s *source, in io.Reader, row func(gotal.Tick) bool) error {
+	r := csv.NewReader(in)
 	r.TrimLeadingSpace = true
-
 	header, err := r.Read()
 	if err != nil {
-		return nil, fmt.Errorf("io.CSV: reading header: %w", err)
+		return fmt.Errorf("reading the header: %w", err)
 	}
-
-	timeIdx := -1
-	for i, col := range header {
-		if strings.EqualFold(col, s.timeCol) {
-			timeIdx = i
-			break
-		}
+	header[0] = strings.TrimPrefix(header[0], "\ufeff") // Excel starts files with it
+	for i := range header {
+		header[i] = strings.TrimSpace(header[i])
 	}
-	if timeIdx < 0 {
-		return nil, fmt.Errorf("io.CSV: time column %q not found in header %v", s.timeCol, header)
+	at := slices.IndexFunc(header, func(h string) bool { return strings.EqualFold(h, s.timeColumn) })
+	if at < 0 {
+		return fmt.Errorf("there is no column %q, only %s", s.timeColumn, strings.Join(header, ", "))
 	}
-
-	ticks := make([]gotal.Tick, 0, 128)
-	row := 1
 	for {
 		record, err := r.Read()
-		if err != nil {
-			if err.Error() == "EOF" {
-				break
-			}
-			if strings.Contains(err.Error(), "EOF") {
-				break
-			}
-			return nil, fmt.Errorf("io.CSV: row %d: %w", row, err)
+		if errors.Is(err, io.EOF) {
+			return nil
 		}
-		row++
-
-		ts, err := s.parseTime(record[timeIdx])
 		if err != nil {
-			return nil, fmt.Errorf("io.CSV: row %d time %q: %w", row, record[timeIdx], err)
+			return err
 		}
-
+		t, err := s.parseTime(record[at])
+		if err != nil {
+			line, _ := r.FieldPos(at)
+			return fmt.Errorf("line %d: %s is %q, %w", line, header[at], record[at], err)
+		}
 		fields := map[string]float64{}
-		for i, col := range header {
-			if i == timeIdx {
-				continue
+		for i, cell := range record {
+			if v, ok := number(cell); ok && i != at {
+				fields[strings.ToLower(header[i])] = v
 			}
-			if i >= len(record) {
-				continue
-			}
-			v, err := strconv.ParseFloat(strings.TrimSpace(record[i]), 64)
-			if err != nil {
-				continue
-			}
-			fields[col] = v
 		}
-
-		ticks = append(ticks, tick.NewTick(ts, s.duration, fields, nil, nil))
-	}
-
-	return ticks, nil
-}
-
-func (s *csvSource) Stream() gotal.Stream {
-	out := make(chan gotal.Tick)
-	errs := make(chan error, 1)
-
-	go func() {
-		defer close(out)
-		ticks, err := s.Ticks()
-		if err != nil {
-			errs <- err
-			return
-		}
-		for _, t := range ticks {
-			out <- t
-		}
-	}()
-
-	return stream.FromChan(s.path, out, errs)
-}
-
-func (s *csvSource) parseTime(raw string) (time.Time, error) {
-	raw = strings.TrimSpace(raw)
-	if epoch, err := strconv.ParseInt(raw, 10, 64); err == nil {
-		switch {
-		case epoch > 1e18:
-			return time.Unix(0, epoch), nil
-		case epoch > 1e15:
-			return time.Unix(0, epoch*int64(time.Microsecond)), nil
-		case epoch > 1e12:
-			return time.Unix(0, epoch*int64(time.Millisecond)), nil
-		default:
-			return time.Unix(epoch, 0), nil
+		if !row(tick.NewTick(t, s.duration, fields, nil, nil)) {
+			return nil
 		}
 	}
-	for _, layout := range s.timeLayouts {
-		if ts, err := time.Parse(layout, raw); err == nil {
-			return ts, nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("no matching time layout")
 }
