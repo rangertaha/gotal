@@ -1,163 +1,141 @@
-# Gotal - Golang Technical Analysis Library
+# gotal
 
-## ⚠️ **UNDER DEVELOPMENT** ⚠️
+[![Go Reference](https://pkg.go.dev/badge/github.com/rangertaha/gotal.svg)](https://pkg.go.dev/github.com/rangertaha/gotal)
+[![Go version](https://img.shields.io/github/go-mod/go-version/rangertaha/gotal)](go.mod)
+[![License](https://img.shields.io/github/license/rangertaha/gotal)](LICENSE)
 
+A technical analysis library for Go, with 333 indicators for price history and live ticks.
 
-[![Go Report Card](https://goreportcard.com/badge/github.com/rangertaha/gotal?style=flat-square)](https://goreportcard.com/report/github.com/rangertaha/gotal) [![Go Doc](https://img.shields.io/badge/godoc-reference-blue.svg?style=flat-square)](http://godoc.org/github.com/rangertaha/gotal) [![PkgGoDev](https://pkg.go.dev/badge/github.com/rangertaha/gotal)](https://pkg.go.dev/github.com/rangertaha/gotal) [![Release](https://img.shields.io/github/release/rangertaha/gotal.svg?style=flat-square)](https://github.com/rangertaha/gotal/releases/latest)
+* The functions and candlestick patterns of [TA-Lib](https://ta-lib.org), with the same values and without cgo
+* Community indicators like SuperTrend, Ichimoku, Keltner channels and VWAP
+* Buy and sell signals for RSI, MACD, stochastic and others
+* On a whole series or one tick at a time
+* CSV, JSON and JSON Lines files, and charts
 
-Gotal is a technical analysis library for Go that provides a framework for creating, training, testing, and running algorithmic trading stratagies. It includes technical indicators, data providers, broker integrations, and a CLI tool for managing the workflow.
+The API can still change until there is a first release.
 
-## ⚠️ **IMPORTANT DISCLAIMER - READ BEFORE USE** ⚠️
+## Requirements
 
-**THIS SOFTWARE IS FOR EDUCATIONAL AND RESEARCH PURPOSES ONLY. NOT FINANCIAL ADVICE.**
-
-- 🚨 **Trading and investing involve significant risk of loss**
-- 🚨 **You can lose ALL of your invested capital**
-- 🚨 **Past performance does not guarantee future results**
-- 🚨 **This software is provided "AS IS" without any warranties**
-- 🚨 **The author(s) are NOT LIABLE for any financial losses incurred**
-
-**By using this software, you acknowledge that:**
-- You understand the risks involved in trading/investing
-- You are using this software at your own risk
-- Any trading decisions are your own responsibility
-- You should consult with qualified financial professionals before making investment decisions
-- This software may contain bugs or produce incorrect results
-
-**Use this software only for learning, research, and testing purposes. Never risk money you cannot afford to lose.**
-
-## Features
-
-- **Technical Indicators**: Moving averages (SMA, EMA, WMA), MACD, aggregation, and more
-- **Data Providers**: Mock data provider for testing, with extensible provider system
-- **CLI Tool**: Command-line interface for project management, data filling, strategy training, and execution
-- **Time Series Processing**: Efficient time series data structures and operations
-- **Extensible Architecture**: Plugin-based system for indicators, providers, brokers, and strategies
+* [Go](https://go.dev/doc/install) 1.26 or later
 
 ## Installation
 
-```bash
+```sh
 go get github.com/rangertaha/gotal
 ```
 
-## Quick Start
+## Usage
 
-### Using Indicators
-
-```go
-package main
-
-import (
-    "time"
-    ind "github.com/rangertaha/gotal/pkg/indicators"
-    "github.com/rangertaha/gotal/examples"
-)
-
-func main() {
-    // Create a price series
-    prices := examples.PricesSeries(1000, time.Second)
-    
-    // Convert to OHLCV
-    ohlcv := ind.OHLCV(prices, ind.WithPeriod(25), ind.OnField("price"))
-    
-    // Calculate Simple Moving Average
-    sma := ind.SMA(ohlcv, ind.WithPeriod(20), ind.OnField("close"))
-    sma.Print()
-    
-    // Calculate MACD
-    macd := ind.MACD(ohlcv,
-        ind.OnField("close"),
-        ind.WithFastPeriod(12),
-        ind.WithSlowPeriod(26),
-        ind.WithSignalPeriod(9),
-    )
-    macd.Print()
-}
-```
-
-### Using Data Providers
+Read prices from a file and add an indicator
 
 ```go
 package main
 
 import (
-    "time"
-    "github.com/rangertaha/gotal/pkg/providers"
+	"fmt"
+	"log"
+
+	"github.com/rangertaha/gotal"
+	"github.com/rangertaha/gotal/io"
 )
 
 func main() {
-    ohlcv := providers.Mock(
-        providers.WithDataset("sine"),
-        providers.WithSymbol("BTC"),
-        providers.WithDuration(1*time.Minute),
-        providers.WithStartDate(time.Now().AddDate(-10, 0, 0)),
-        providers.WithEndDate(time.Now()),
-    )
-    ohlcv.Print()
+	prices, err := io.Read("examples/prices.csv")
+	if err != nil {
+		log.Fatal(err)
+	}
+	if _, err := gotal.RSI(prices, gotal.With("period", 14)); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(prices.Fields().Get("rsi").Last())
 }
 ```
 
-## CLI Usage
+An indicator adds its output to the series as a new field. One with more outputs adds more
+fields, like `macd`, `macd_signal` and `macd_hist`. Bars before it has enough data are NaN.
 
-```bash
-# Initialize a new project
-gota init
+Use prices you already have
 
-# Create a new trading project
-gota new myproject
-
-# Fill data from provider
-gota fill -p polygon -d 1m -s 2025-01-01
-
-# Train a strategy
-gota train -s 2025-01-01 -e 2025-01-02
-
-# Test a strategy
-gota test -s 2025-01-01 -e 2025-01-02
+```go
+prices, err := ticker.New("btc", ticker.WithColumns(start, time.Hour, map[string][]float64{
+	"high": high, "low": low, "close": close,
+}))
 ```
 
-## Available Indicators
+Use an indicator by its id, all ids are in [docs/indicators.md](docs/indicators.md)
 
-- **SMA** - Simple Moving Average
-- **EMA** - Exponential Moving Average
-- **WMA** - Weighted Moving Average
-- **MACD** - Moving Average Convergence Divergence
-- **OHLC/OHLCV** - Open, High, Low, Close (Volume) aggregation
+```go
+gotal.Get("SUPERTREND")(prices, gotal.With("multiplier", 2))
+```
 
-## Examples
+Run a whole group. Indicators that need a field the prices don't have are left out
 
-See the `examples/` directory for detailed examples:
-- `examples/indicators/ma/` - Moving average examples
-- `examples/indicators/macd/` - MACD indicator example
-- `examples/strategy/macd/` - MACD trading strategy
+```go
+gotal.Momentum(prices)
+```
 
-## Documentation
+### Live ticks
 
-- [GoDoc](http://godoc.org/github.com/rangertaha/gotal)
-- [PkgGoDev](https://pkg.go.dev/github.com/rangertaha/gotal)
+`stream.Run` adds the values of an indicator to each tick as signals.
 
+```go
+live := stream.New("btc", ticks) // ticks is a <-chan gotal.Tick
+out := stream.Run(live, "RSI", gotal.With("period", 14))
+for tick := range out.Ticks() {
+	if v, ok := tick.Signals("rsi"); ok {
+		fmt.Println(tick.Time(), v["rsi"])
+	}
+}
+if err := out.Err(); err != nil {
+	log.Fatal(err)
+}
+```
 
+`SMA` and `EMA` take the same time for every tick. The others keep all ticks and compute them
+again for each new one, so they get slower on very long streams.
 
-## Risk Disclaimer & Legal Notice
+The values are the same as on a series, with a few exceptions. `FRACTAL` and the chikou line of
+`ICHIMOKU` need later bars, so ticks don't get them. `GARCH`, `BSTS` and `HMM` are fitted to all
+bars, so new bars change their older values.
 
-**TRADING DISCLAIMER**: This software and any associated documentation, examples, or strategies are provided for educational and informational purposes only. They do not constitute investment advice, financial advice, trading advice, or any other sort of advice. The use of this software does not guarantee profits, and trading/investing involves substantial risk of loss.
+The goroutine that sends to `ticks` has to stop by itself when the stream ends early.
+`stream.Generate` takes a function that is told when to stop.
 
-**NO LIABILITY**: Under no circumstances shall the author(s), contributors, or distributors of this software be liable for any direct, indirect, incidental, special, consequential, or punitive damages that result from the use of, or inability to use, this software or any associated strategies, even if the author(s) have been advised of the possibility of such damages.
+### Charts
 
-**ASSUMPTION OF RISK**: By using this software, you acknowledge and agree that you have read this disclaimer, understand its contents, and assume all risks associated with the use of this software. You acknowledge that trading and investing carry inherent risks and that you may lose some or all of your invested capital.
+```go
+prices.Plot("close", "bbands_upper", "bbands_lower").Save("bbands.png", 10, 5)
+```
 
-**INDEPENDENT RESEARCH**: Before making any trading or investment decisions, you should conduct your own research and analysis and/or consult with qualified financial professionals.
+There are more programs in [examples](examples), run them from the root of the repo with
+`go run ./examples/batch`.
 
+## Options
+
+| Option | Description |
+| --- | --- |
+| `name` | Name of the output, the id in lower case by default |
+| `source` | Field to read, `close` by default. It can be the output of another indicator |
+| `period` | Number of bars |
+
+`gotal.Options("MACD")` returns the options an indicator has. An option it doesn't have is an
+error.
+
+## Development
+
+```sh
+make check   # lint, tests with the race detector, coverage and known vulnerabilities
+make docs    # write docs/indicators.md again
+```
+
+## Disclaimer
+
+This is for education and research. It isn't financial advice, and there is no warranty.
 
 ## License
 
-See [LICENSE](LICENSE) file for details.
+Copyright (C) 2026 Rangertaha
 
-## Contributing
-
-Contributions are welcome! Please see [CONTRIBUTING.md](.github/CONTRIBUTING.md) for details.
-
-
-## Author
-
-**Rangertaha** - [rangertaha@gmail.com](mailto:rangertaha@gmail.com)
+This program is free software: you can redistribute it and/or modify it under the terms of
+the GNU General Public License as published by the Free Software Foundation, either version 3
+of the License, or (at your option) any later version. See [LICENSE](LICENSE).

@@ -26,3 +26,14 @@ go.work.sum
 
 .notes/
 .cursor/
+
+# written by the examples
+/indicators.csv
+/bbands.png
+
+# local editor and tooling config
+plans/
+PLAN.md
+*.plan.md
+.vscode/
+.idea/
