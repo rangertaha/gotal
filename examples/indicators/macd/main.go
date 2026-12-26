@@ -1,63 +1,35 @@
-// This example shows how to use the MACD (Moving Average Convergence Divergence) indicator.
-// MACD is a trend-following momentum indicator that shows the relationship between two moving averages of a security's price.
-// The MACD is calculated by subtracting the 26-period EMA from the 12-period EMA.
-// A nine-day EMA of the MACD called the "signal line" is then plotted on top of the MACD line.
-// The histogram represents the difference between the MACD line and the signal line.
-
-// It creates a time series of prices and then calculates the MACD indicator.
-// It then prints the MACD line, signal line, and histogram values.
-
-// Example:
-// go run examples/indicators/macd/main.go
-
-// Output:
-// MACD Line, Signal Line, Histogram values for each time period
-
+// Example: MACD
 package main
 
 import (
-	"fmt"
+	"log"
 	"time"
 
-	"github.com/rangertaha/gotal/examples"
-	. "github.com/rangertaha/gotal/pkg/indicators"
+	"github.com/rangertaha/gotal"
+	"github.com/rangertaha/gotal/internal/tick"
+	"github.com/rangertaha/gotal/ticker"
 )
 
 func main() {
-	// Create a new series of price ticks
-	fmt.Printf("Create a new series of price ticks\n\n")
-	prices := examples.SineSeries(time.Second, 100, 0.1, 0)
+	opens := []float64{100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159}
+	highs := []float64{102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161}
+	lows := []float64{99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158}
+	closes := []float64{101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160}
 
-	// Display the original price data
-	fmt.Println("Original Price Data:")
-	prices.Print()
-
-	// Create MACD indicator with default parameters (12, 26, 9)
-	fmt.Printf("\n\nCalculating MACD indicator...\n")
-	macd := MACD(prices,
-		WithFastPeriod(12),
-		WithSlowPeriod(26),
-		WithSignalPeriod(9),
-	)
-
-	// Display MACD results
-	fmt.Println("\nMACD Results:")
-	fmt.Println("Time\t\t\tMACD Line\tSignal Line\tHistogram")
-	fmt.Println("----\t\t\t---------\t----------\t--------")
-
-	// Print MACD values
-	for i := 0; i < macd.Len(); i++ {
-		tick := macd.At(i)
-		if tick != nil {
-			macdValue := tick.GetField("macd")
-			signalValue := tick.GetField("signal")
-			histogramValue := tick.GetField("histogram")
-
-			fmt.Printf("%s\t%.4f\t\t%.4f\t\t%.4f\n",
-				tick.Timestamp().Format("15:04:05"),
-				macdValue,
-				signalValue,
-				histogramValue)
-		}
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	ticks := make([]gotal.Tick, len(closes))
+	for i := range closes {
+		ticks[i] = tick.NewTick(base.AddDate(0, 0, i), 24*time.Hour, map[string]float64{
+			"open": opens[i], "high": highs[i], "low": lows[i], "close": closes[i],
+		}, nil, nil)
 	}
+	ts, err := ticker.New("ohlc", ticker.WithTicks(ticks...))
+	if err != nil {
+		log.Fatal(err)
+	}
+	out, err := gotal.MACD(ts)
+	if err != nil {
+		log.Fatal(err)
+	}
+	out.Print()
 }
